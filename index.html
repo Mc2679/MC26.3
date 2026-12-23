@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>网页版 Minecraft 26.3</title>
+<style>
+  html,body{margin:0;height:100%;background:#111;color:#eee;font:14px/1.6 -apple-system,"Segoe UI",sans-serif}
+  #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+  #bar{width:min(420px,70vw);height:6px;background:#333;border-radius:3px;overflow:hidden}
+  #fill{height:100%;width:0;background:#4caf50;transition:width .2s}
+  #msg{opacity:.8}
+</style>
+</head>
+<body>
+<div id="boot">
+  <div id="msg">正在加载游戏，首次需要下载约 79 MB…</div>
+  <div id="bar"><div id="fill"></div></div>
+</div>
+<script>
+(function () {
+  var PARTS = ["26.3.html.part1", "26.3.html.part2", "26.3.html.part3", "26.3.html.part4"];
+  var fill = document.getElementById("fill");
+  var msg = document.getElementById("msg");
+  var loaded = new Array(PARTS.length).fill(0);
+  var sizes = new Array(PARTS.length).fill(0);
+
+  function update() {
+    var d = loaded.reduce(function (a, b) { return a + b; }, 0);
+    var t = sizes.reduce(function (a, b) { return a + b; }, 0);
+    var pct = t > 0 ? Math.round(d / t * 100) : 0;
+    fill.style.width = pct + "%";
+    msg.textContent = "正在加载游戏 " + pct + "%（" + (d / 1048576).toFixed(1) + " / " + (t / 1048576).toFixed(1) + " MB）";
+  }
+
+  function getOne(url, idx) {
+    return fetch(url).then(function (resp) {
+      if (!resp.ok) throw new Error(url + " 返回 " + resp.status);
+      var total = Number(resp.headers.get("content-length")) || 0;
+      if (!resp.body || !total) {
+        return resp.arrayBuffer().then(function (buf) { loaded[idx] = buf.byteLength; sizes[idx] = buf.byteLength; update(); return buf; });
+      }
+      var reader = resp.body.getReader();
+      var chunks = [];
+      sizes[idx] = total;
+      function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) {
+            var out = new Uint8Array(loaded[idx]);
+            var off = 0;
+            chunks.forEach(function (c) { out.set(c, off); off += c.byteLength; });
+            return out.buffer;
+          }
+          chunks.push(r.value);
+          loaded[idx] += r.value.byteLength;
+          update();
+          return pump();
+        });
+      }
+      return pump();
+    });
+  }
+
+  Promise.all(PARTS.map(getOne)).then(function (bufs) {
+    var total = bufs.reduce(function (a, b) { return a + b.byteLength; }, 0);
+    var all = new Uint8Array(total);
+    var off = 0;
+    bufs.forEach(function (b) { all.set(new Uint8Array(b), off); off += b.byteLength; });
+    var html = new TextDecoder("utf-8").decode(all);
+    if (html.indexOf("<html") === -1 && html.indexOf("<!DOCTYPE") === -1) throw new Error("分片拼接结果不是 HTML");
+    document.open();
+    document.write(html);
+    document.close();
+  }).catch(function (e) {
+    msg.innerHTML = "加载失败：" + e.message + "<br>请确认 4 个分片文件和本页面在同一个目录，且通过 http(s) 访问。";
+  });
+})();
+</script>
+</body>
+</html>
